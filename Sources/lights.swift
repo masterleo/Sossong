@@ -83,7 +83,7 @@ extension SceneView {
     guard let like else { return }
     let show = lightShow(for: like, trackId: like.trackId)
     let h = bounds.height
-    var b = time * bpm / 60 / show.every
+    var b = beatTime * bpm / 60 / show.every
     if show.offbeat { b += 0.5 }
     let n = Int(floor(b)), f = b - floor(b)
     guard let ctx = NSGraphicsContext.current else { return }

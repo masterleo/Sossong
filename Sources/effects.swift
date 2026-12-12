@@ -145,13 +145,15 @@ extension SceneView {
     if e.contains(.bricks) { spawn(5) { Particle(x: .random(in: 0...w), y: 31, vx: 0, vy: -.random(in: 0.6...1.1), age: 0, life: 2.5, color: [c(0xe53935), c(0x1e88e5), c(0xfdd835), c(0x43a047)].randomElement()!, shape: .brick) } }
     if e.contains(.butterflies) { spawn(10) { Particle(x: -5, y: .random(in: 6...26), vx: .random(in: 0.6...1.2), vy: .random(in: -0.15...0.15), age: 0, life: 8, color: NSColor(calibratedHue: .random(in: 0...1), saturation: 0.7, brightness: 1, alpha: 1), shape: .butterfly) } }
     // Effets calés sur le tempo
-    let beatIndex = Int(time * bpm / 60)
+    let beatIndex = Int(beatTime * bpm / 60)
     if beatIndex != lastBeat {
       lastBeat = beatIndex
-      if effects.contains(.fireworks), beatIndex % 2 == 0 {
+      // Titres likés : feu d'artifice un temps sur deux, gros bouquet au premier temps de chaque mesure
+      if effects.contains(.fireworks) || like != nil, beatIndex % 2 == 0 {
+        let big = beatIndex % 4 == 0
         let fx = CGFloat.random(in: 20...max(21, w - 20)), fy = CGFloat.random(in: 12...24)
         let hue = hues.randomElement()! + .random(in: -0.08...0.08)
-        for k in 0..<26 {
+        for k in 0..<(big ? 40 : 26) {
           let a = CGFloat(k) / 26 * 2 * .pi, sp = CGFloat.random(in: 0.8...1.8)
           particles.append(Particle(x: fx, y: fy, vx: cos(a) * sp * 1.8, vy: sin(a) * sp * 0.7, age: 0, life: 0.7,
                                     color: NSColor(calibratedHue: hue.truncatingRemainder(dividingBy: 1), saturation: 0.8, brightness: 1, alpha: 1), shape: .spark))
@@ -300,8 +302,8 @@ extension SceneView {
 
   // MARK: Effets flashy
 
-  var beatFraction: CGFloat { let b = time * bpm / 60; return b - floor(b) }
-  var beatNumber: Int { Int(time * bpm / 60) }
+  var beatFraction: CGFloat { let b = beatTime * bpm / 60; return b - floor(b) }
+  var beatNumber: Int { Int(beatTime * bpm / 60) }
 
   func hueColor(_ i: Int, _ alpha: CGFloat, shift: CGFloat = 0) -> NSColor {
     NSColor(calibratedHue: (hues[i % hues.count] + shift).truncatingRemainder(dividingBy: 1), saturation: 0.85, brightness: 1, alpha: alpha)

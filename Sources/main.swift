@@ -231,6 +231,17 @@ func setSpotifyVolumeExactly(_ v: Int) {
   UserDefaults.standard.removeObject(forKey: "spotifyVolumeBeforeDuck")
 }
 
+/// Fondu du volume de Spotify de `from` à `to` (à appeler sur spotifyQueue : bloque pendant `duration`).
+func fadeSpotifyVolume(from: Int, to: Int, duration: Double) {
+  let steps = max(1, min(abs(to - from), Int(duration / 0.05)))
+  for i in 1...steps {
+    let t = Double(i) / Double(steps)
+    let e = t * t * (3 - 2 * t) // courbe douce (smoothstep)
+    _ = spotify("set sound volume to \(from + Int((Double(to - from) * e).rounded()))")
+    usleep(useconds_t(duration / Double(steps) * 1_000_000))
+  }
+}
+
 func spotify(_ script: String) -> NSAppleEventDescriptor? {
   var err: NSDictionary?
   return NSAppleScript(source: "tell application \"Spotify\" to \(script)")?.executeAndReturnError(&err)
@@ -265,7 +276,80 @@ final class TouchBarTicker: NSObject, NSTouchBarDelegate {
     view.widthAnchor.constraint(equalToConstant: 1000).isActive = true
     view.heightAnchor.constraint(equalToConstant: 30).isActive = true
     item.view = view
+    tbItem = item
     return item
+  }
+  private weak var tbItem: NSCustomTouchBarItem?
+
+  // MARK: Bandeau à l'écran (Mac sans Touch Bar)
+
+  /// Option du menu : la scène s'affiche aussi dans un bandeau en haut de l'écran, comme une notification.
+  var onScreen = UserDefaults.standard.bool(forKey: "sceneOnScreen") {
+    didSet { UserDefaults.standard.set(onScreen, forKey: "sceneOnScreen"); if !onScreen { hidePanel() } }
+  }
+  private let panelScale: CGFloat = 1.3
+  private let clip = NSView(frame: NSRect(x: 0, y: 0, width: 720, height: 30))
+  private lazy var panel: NSPanel = {
+    let pad: CGFloat = 8
+    let size = NSSize(width: 720 * panelScale + pad * 2, height: 30 * panelScale + pad * 2)
+    let p = NSPanel(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    p.level = .statusBar
+    p.isOpaque = false
+    p.backgroundColor = .clear
+    p.hasShadow = true
+    p.ignoresMouseEvents = true
+    p.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+    let bg = NSVisualEffectView(frame: NSRect(origin: .zero, size: size))
+    bg.material = .hudWindow
+    bg.state = .active
+    bg.wantsLayer = true
+    bg.layer?.cornerRadius = 14
+    bg.layer?.masksToBounds = true
+    // Zone de la scène : 720 × 30 points (largeur visible de la Touch Bar), agrandie ×1,3
+    let holder = NSView(frame: NSRect(x: pad, y: pad, width: 720 * panelScale, height: 30 * panelScale))
+    holder.wantsLayer = true
+    holder.layer?.backgroundColor = NSColor.black.cgColor
+    holder.layer?.cornerRadius = 6
+    holder.layer?.masksToBounds = true
+    holder.setBoundsSize(NSSize(width: 720, height: 30))
+    clip.wantsLayer = true
+    clip.layer?.masksToBounds = true
+    holder.addSubview(clip)
+    bg.addSubview(holder)
+    p.contentView = bg
+    return p
+  }()
+
+  private func showPanel() {
+    let p = panel
+    if view.superview !== clip {
+      view.removeFromSuperview()
+      view.translatesAutoresizingMaskIntoConstraints = true
+      view.frame = NSRect(x: 0, y: 0, width: 1000, height: 30)
+      clip.addSubview(view)
+    }
+    // En haut au centre de l'écran principal, juste sous la barre des menus
+    if let sc = NSScreen.main {
+      let f = sc.visibleFrame
+      p.setFrameOrigin(NSPoint(x: f.midX - p.frame.width / 2, y: f.maxY - p.frame.height - 10))
+    }
+    if !p.isVisible { p.alphaValue = 0; p.orderFrontRegardless() }
+    NSAnimationContext.runAnimationGroup { $0.duration = 0.35; p.animator().alphaValue = 1 }
+  }
+
+  private func hidePanel() {
+    guard panel.isVisible else { return }
+    let p = panel
+    NSAnimationContext.runAnimationGroup({ $0.duration = 0.5; p.animator().alphaValue = 0 }) { p.orderOut(nil) }
+  }
+
+  /// Remet la scène dans la Touch Bar (si elle avait été prêtée au bandeau).
+  private func attachToTouchBar() {
+    guard view.superview === clip, let item = tbItem else { return }
+    view.removeFromSuperview()
+    view.translatesAutoresizingMaskIntoConstraints = false
+    item.view = NSView()
+    item.view = view
   }
 
   // API privée (celle des jeux Touch Bar) : notre barre par-dessus celle du système.
@@ -293,9 +377,11 @@ final class TouchBarTicker: NSObject, NSTouchBarDelegate {
     view.forcedScene = scene
     view.text = "♪  " + text + "  ♪"
     view.scrolling = false
+    view.beatShift = 0
     outroStart = nil
     replayPending = ProcessInfo.processInfo.environment["SOSSONG_REPLAY"].map { $0 == "1" } ?? Bool.random()
     self.onScroll = onScroll
+    if onScreen { showPanel() } else { attachToTouchBar() }
     wakeTouchBar()
     if !shown {
       call(["presentSystemModalTouchBar:systemTrayItemIdentifier:", "presentSystemModalFunctionBar:systemTrayItemIdentifier:"], [bar, nil])
@@ -320,6 +406,7 @@ final class TouchBarTicker: NSObject, NSTouchBarDelegate {
     if let g = napGuard { ProcessInfo.processInfo.endActivity(g); napGuard = nil }
     if shown { call(["dismissSystemModalTouchBar:", "dismissSystemModalFunctionBar:"], [bar]) }
     shown = false
+    hidePanel()
   }
 
   private func tick() {
@@ -360,6 +447,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AVSpeechSynthesizerDel
   let ticker = TouchBarTicker()
   var statusItem: NSStatusItem!
   let currentItem = NSMenuItem(title: "Rien en cours", action: nil, keyEquivalent: "")
+  let screenItem = NSMenuItem(title: "Scène à l'écran (sans Touch Bar)", action: #selector(toggleScreen), keyEquivalent: "")
   let muteItem = NSMenuItem(title: "Annonces activées", action: #selector(toggleMute), keyEquivalent: "")
   var muted = false
   var last: Track?
@@ -421,6 +509,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AVSpeechSynthesizerDel
     volumeMenu.addItem(sliderItem)
     volumeItem.submenu = volumeMenu
     menu.addItem(volumeItem)
+    screenItem.state = ticker.onScreen ? .on : .off
+    menu.addItem(screenItem)
     menu.addItem(.separator())
     likesItem.isEnabled = false
     for item in [likesItem, galleryItem, refreshItem, exportItem] { menu.addItem(item) }
@@ -444,6 +534,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AVSpeechSynthesizerDel
     Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in self?.poll() }
     poll()
     agenda.requestAccess()
+    // Test : --banner affiche tout de suite la scène d'un titre liké dans le bandeau à l'écran
+    if CommandLine.arguments.contains("--banner") {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [self] in
+        guard let t = likes.tracks.first else { return }
+        let artist = t.artists.joined(separator: ", ")
+        var info = handmadeLikeInfo(trackId: t.id, title: t.name, artist: artist) ?? likeInfo(title: t.name, artist: artist)
+        if let b = realBPM[t.id] { info.bpm = b }
+        ticker.onScreen = true
+        ticker.show("\(t.name) — \(artist)", like: info) {}
+      }
+    }
     scheduleHourly()
   }
 
@@ -539,10 +640,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AVSpeechSynthesizerDel
     if app == "com.spotify.client" { spotifyId = spotify("get id of current track")?.stringValue }
     let likedTrack = likes.likedTrack(title: track.title, artist: track.artist, spotifyId: spotifyId)
     let liked = likedTrack != nil
-    let info = likedTrack.map { handmadeLikeInfo(trackId: $0.id, title: track.title, artist: track.artist) ?? likeInfo(title: track.title, artist: track.artist) }
+    var info = likedTrack.map { handmadeLikeInfo(trackId: $0.id, title: track.title, artist: track.artist) ?? likeInfo(title: track.title, artist: track.artist) }
+    if let id = likedTrack?.id, let b = realBPM[id] { info?.bpm = b }
+    // Beat calé sur le morceau : position de lecture dans Spotify au moment de l'annonce
+    let position = app == "com.spotify.client" ? (spotify("get player position")?.doubleValue ?? 0) : 0
     currentItem.title = (liked ? "♥ " : "") + label
+    lastShow = (label, info)
     ticker.show(label, like: info) { [weak self] in self?.speak(track, app: app, lang: lang) }
+    ticker.view.beatShift = CGFloat(position)
   }
+  var lastShow: (String, LikeInfo?)?
 
   /// Annonce en cours : seule sa fin remet le volume de Spotify.
   var currentUtterance: AVSpeechUtterance?
@@ -555,7 +662,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AVSpeechSynthesizerDel
         guard let v = spotify("get sound volume")?.int32Value else { DispatchQueue.main.async { self?.restoreSpotifyVolume = nil }; return }
         // Volume d'origine noté aussi sur disque : si l'app est quittée en pleine annonce, il est remis au prochain lancement
         UserDefaults.standard.set(Int(v), forKey: "spotifyVolumeBeforeDuck")
-        _ = spotify("set sound volume to \(Int(Double(v) * 0.6))")
+        // Fondu de sortie de la musique avant le nom du morceau
+        fadeSpotifyVolume(from: Int(v), to: Int(Double(v) * 0.6), duration: 0.6)
         DispatchQueue.main.async {
           self?.restoreSpotifyVolume = Int(v)
           if self?.currentUtterance == nil { self?.restoreVolume() } // l'annonce est déjà finie
@@ -566,6 +674,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AVSpeechSynthesizerDel
     u.voice = bestVoice(lang)
     u.rate = AVSpeechUtteranceDefaultSpeechRate * 0.95
     u.volume = voiceVolume
+    // Spotify baisse en fondu : la voix attend la fin du fondu
+    if app == "com.spotify.client", restoreSpotifyVolume == -1 { u.preUtteranceDelay = 0.6 }
     currentUtterance = u
     synth.stopSpeaking(at: .immediate)
     synth.speak(u)
@@ -590,7 +700,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AVSpeechSynthesizerDel
     guard let v = restoreSpotifyVolume, v >= 0 else { return }
     restoreSpotifyVolume = nil
     restoreTimer?.invalidate()
-    spotifyQueue.async { setSpotifyVolumeExactly(v) }
+    // Fondu d'entrée de la musique après le nom du morceau
+    spotifyQueue.async {
+      let now = (spotify("get sound volume")?.int32Value).map { Int($0) } ?? Int(Double(v) * 0.6)
+      fadeSpotifyVolume(from: now, to: v, duration: 1.5)
+      setSpotifyVolumeExactly(v)
+    }
   }
 
   @objc func voiceSliderMoved(_ sender: NSSlider) {
@@ -651,6 +766,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AVSpeechSynthesizerDel
       if SMAppService.mainApp.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
     }
     loginItem.state = opensAtLogin ? .on : .off
+  }
+
+  @objc func toggleScreen() {
+    ticker.onScreen.toggle()
+    screenItem.state = ticker.onScreen ? .on : .off
+    // Aperçu immédiat avec le morceau en cours
+    if ticker.onScreen, let (label, info) = lastShow { ticker.show(label, like: info) {} }
   }
 
   @objc func toggleMute() {

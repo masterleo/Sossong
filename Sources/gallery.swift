@@ -136,7 +136,8 @@ final class GalleryController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     index = (i + tracks.count) % tracks.count
     let t = tracks[index]
     let artist = t.artists.joined(separator: ", ")
-    let like = handmadeLikeInfo(trackId: t.id, title: t.name, artist: artist) ?? likeInfo(title: t.name, artist: artist)
+    var like = handmadeLikeInfo(trackId: t.id, title: t.name, artist: artist) ?? likeInfo(title: t.name, artist: artist)
+    if let b = realBPM[t.id] { like.bpm = b }
     preview.like = like
     preview.text = "♪  \(t.name) — \(artist)  ♪"
     preview.scrolling = false

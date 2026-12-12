@@ -653,6 +653,9 @@ final class SceneView: NSView {
   // Effets flashy et décors des scènes écrites
   var effects: Set<Effect> = []
   var bpm: CGFloat = 120
+  /// Décalage du temps musical : position de lecture Spotify au début de la scène (beat calé sur le vrai morceau).
+  var beatShift: CGFloat = 0
+  var beatTime: CGFloat { time + beatShift }
   var hues: [CGFloat] = [0.85, 0.12]
   var word: String?
   var lastBeat = -1
@@ -719,6 +722,7 @@ final class SceneView: NSView {
     particles = []
     puffs = []
     rays = []
+    if keep { beatShift += time } // la scène rejoue : le beat continue sans à-coup
     time = 0
     stars = (0..<Int.random(in: 30...90, using: &sceneRNG)).map { _ in Star(x: .random(in: 0...w, using: &sceneRNG), y: .random(in: 0...30, using: &sceneRNG), tw: .random(in: 0...6, using: &sceneRNG)) }
     withRays = Bool.random(using: &sceneRNG)
@@ -1852,6 +1856,7 @@ final class SceneView: NSView {
         drawExtraParticle(p, alpha: alpha)
       }
     }
+    if like != nil { drawBeatDancers(w) }
     drawEffectsOver(w)
     NSGraphicsContext.restoreGraphicsState()
     if like != nil { drawSnake(w) } // serpent doré qui fait le tour de l'écran (titres likés)

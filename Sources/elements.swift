@@ -157,7 +157,7 @@ func handmadeLikeInfo(trackId: String, title: String, artist: String) -> LikeInf
     info.story = story
     info.effects = story.effects
     info.hues = story.hues
-    info.bpm = story.bpm
+    info.bpm = realBPM[trackId] ?? story.bpm
     info.trackId = trackId
     return info
   }
@@ -170,7 +170,7 @@ func handmadeLikeInfo(trackId: String, title: String, artist: String) -> LikeInf
   info.effects = Set(p[2].split(separator: ",").compactMap { Effect(rawValue: String($0)) })
   let h = p[3].split(separator: ",").compactMap { Double($0) }.map { CGFloat($0) }
   if h.count == 2 { info.hues = h }
-  info.bpm = CGFloat(Double(p[4]) ?? 120)
+  info.bpm = realBPM[trackId] ?? CGFloat(Double(p[4]) ?? 120)
   if p.count > 5, !p[5].isEmpty { info.word = p[5]; info.effects.insert(.word) }
   info.trackId = trackId
   return info
