@@ -374,8 +374,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AVSpeechSynthesizerDel
   let agenda = Agenda()
   var gallery: GalleryController?
   /// Volume de la voix (0…1), réglable dans le menu.
-  var voiceVolume: Float = UserDefaults.standard.object(forKey: "voiceVolume") as? Float ?? 0.5
+  var voiceVolume: Float = UserDefaults.standard.object(forKey: "voiceVolume") as? Float ?? 0.65
   let volumeMenu = NSMenu()
+  let volumeSlider = NSSlider(value: 65, minValue: 0, maxValue: 100, target: nil, action: nil)
+  let volumeLabel = NSTextField(labelWithString: "65 %")
   var galleryOpenedAtLaunch = false
 
   func applicationDidFinishLaunching(_ n: Notification) {
@@ -396,13 +398,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AVSpeechSynthesizerDel
     muteItem.state = .on
     menu.addItem(muteItem)
     let volumeItem = NSMenuItem(title: "Volume de la voix", action: nil, keyEquivalent: "")
-    for pct in [25, 50, 75, 100] {
-      let it = NSMenuItem(title: "\(pct) %", action: #selector(setVoiceVolume(_:)), keyEquivalent: "")
-      it.tag = pct
-      it.target = self
-      it.state = Int((voiceVolume * 100).rounded()) == pct ? .on : .off
-      volumeMenu.addItem(it)
+    // 2026-12-13 : nom du morceau un peu plus fort — l'ancien 50 % par défaut passe à 65 % (une seule fois)
+    if !UserDefaults.standard.bool(forKey: "voiceVolumeBumped") {
+      if voiceVolume <= 0.5 { voiceVolume = 0.65; UserDefaults.standard.set(voiceVolume, forKey: "voiceVolume") }
+      UserDefaults.standard.set(true, forKey: "voiceVolumeBumped")
     }
+    // Curseur de volume (0–100 %) dans le sous-menu
+    let sliderView = NSView(frame: NSRect(x: 0, y: 0, width: 230, height: 32))
+    volumeSlider.frame = NSRect(x: 18, y: 6, width: 150, height: 20)
+    volumeSlider.doubleValue = Double(voiceVolume * 100)
+    volumeSlider.isContinuous = true
+    volumeSlider.target = self
+    volumeSlider.action = #selector(voiceSliderMoved(_:))
+    volumeLabel.frame = NSRect(x: 172, y: 8, width: 50, height: 16)
+    volumeLabel.alignment = .right
+    volumeLabel.font = .menuFont(ofSize: 0)
+    volumeLabel.stringValue = "\(Int((voiceVolume * 100).rounded())) %"
+    sliderView.addSubview(volumeSlider)
+    sliderView.addSubview(volumeLabel)
+    let sliderItem = NSMenuItem()
+    sliderItem.view = sliderView
+    volumeMenu.addItem(sliderItem)
     volumeItem.submenu = volumeMenu
     menu.addItem(volumeItem)
     menu.addItem(.separator())
@@ -577,11 +593,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, AVSpeechSynthesizerDel
     spotifyQueue.async { setSpotifyVolumeExactly(v) }
   }
 
-  @objc func setVoiceVolume(_ sender: NSMenuItem) {
-    voiceVolume = Float(sender.tag) / 100
+  @objc func voiceSliderMoved(_ sender: NSSlider) {
+    let pct = Int(sender.doubleValue.rounded())
+    voiceVolume = Float(pct) / 100
+    volumeLabel.stringValue = "\(pct) %"
     UserDefaults.standard.set(voiceVolume, forKey: "voiceVolume")
-    volumeMenu.items.forEach { $0.state = $0.tag == sender.tag ? .on : .off }
-    if let t = lastTrack { let u = AVSpeechUtterance(string: t.title); u.voice = bestVoice(detectLanguage(t)); u.volume = voiceVolume; synth.stopSpeaking(at: .immediate); synth.speak(u) }
+    // Aperçu au relâchement du curseur : prononce le titre au nouveau volume
+    guard NSApp.currentEvent?.type == .leftMouseUp, let t = lastTrack else { return }
+    let u = AVSpeechUtterance(string: t.title); u.voice = bestVoice(detectLanguage(t)); u.volume = voiceVolume
+    synth.stopSpeaking(at: .immediate); synth.speak(u)
   }
 
   @objc func repeatTrack() {
